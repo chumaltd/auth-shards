@@ -236,16 +236,7 @@ where
     F: warp::Filter + Clone + Send + Sync + 'static,
     F::Extract: warp::Reply,
 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let server = warp::serve(filter)
-        .incoming(listener)
-        .graceful(async {
-            std::future::pending::<()>().await;
-        }).run();
-    tokio::spawn(server);
-
-    port
+    start_server_on_port(filter, 0).await
 }
 
 pub async fn start_server_on_port<F>(filter: F, port: u16) -> u16
@@ -253,13 +244,9 @@ where
     F: warp::Filter + Clone + Send + Sync + 'static,
     F::Extract: warp::Reply,
 {
-    let server = warp::serve(filter)
-        .bind(([127, 0, 0, 1], port)).await
-        .graceful(async {
-            std::future::pending::<()>().await;
-        }).run();
-    tokio::spawn(server);
-
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(auth_shards::warp::serve(filter, listener, std::future::pending()));
     port
 }
 

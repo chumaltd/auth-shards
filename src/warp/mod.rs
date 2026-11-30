@@ -16,6 +16,49 @@ use self::rejection::{NoLogin, NoLoginA};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use async_session::Session;
 
+const READY_PATH: &str = "/tmp/http-ready";
+
+struct ReadyFile(std::path::PathBuf);
+
+impl Drop for ReadyFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+impl ReadyFile {
+    fn publish(path: &std::path::Path) -> Self {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::File::create_new(path);
+        Self(path.to_owned())
+    }
+
+    async fn until_shutdown(self, signal: impl std::future::Future<Output = ()>) {
+        signal.await;
+        drop(self);
+    }
+}
+
+/// Serve HTTP routes on a bound listener and drain connections on shutdown.
+///
+/// Publish the shared Kubernetes probe marker `/tmp/http-ready` while accepting
+/// requests. The listener owns this path in its container. File I/O is best effort.
+pub async fn serve<F>(
+    routes: F,
+    listener: tokio::net::TcpListener,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) where
+    F: Filter + Clone + Send + Sync + 'static,
+    F::Extract: Reply,
+{
+    let ready = ReadyFile::publish(std::path::Path::new(READY_PATH));
+    warp::serve(routes)
+        .incoming(listener)
+        .graceful(ready.until_shutdown(shutdown))
+        .run()
+        .await;
+}
+
 /// Shared filter to extract ClientContext from request headers.
 ///
 /// Rejects with a simple rejection if ClientContext validation fails.
@@ -130,6 +173,40 @@ mod tests {
     use super::*;
     use warp::http::StatusCode as HttpStatusCode;
     use warp::test::request;
+
+    #[tokio::test]
+    async fn readiness_marker_follows_shutdown_and_cancellation() {
+        let path = std::env::temp_dir().join(format!("auth-shards-ready-{}", uuid::Uuid::now_v7()));
+        std::fs::write(&path, "stale").unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let shutdown = ReadyFile::publish(&path).until_shutdown(async { stopped.await.unwrap() });
+        assert!(std::fs::read(&path).unwrap().is_empty());
+        stop.send(()).unwrap();
+        shutdown.await;
+        assert!(!path.exists());
+
+        let shutdown = ReadyFile::publish(&path).until_shutdown(std::future::pending());
+        drop(shutdown);
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn serves_on_bound_listener_until_shutdown() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(serve(warp::any().map(|| "ready"), listener, async {
+            stopped.await.unwrap();
+        }));
+
+        let response = reqwest::get(format!("http://{addr}/")).await.unwrap();
+        assert_eq!(response.text().await.unwrap(), "ready");
+        stop.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
 
     #[tokio::test]
     async fn test_client_context_modern() {
