@@ -6,6 +6,7 @@ use warp::{
     Filter, Rejection
 };
 pub mod rejection;
+mod tls;
 
 use crate::util::ClientContext;
 use crate::util::normalize_redirect_url;
@@ -39,7 +40,7 @@ impl ReadyFile {
     }
 }
 
-/// Serve HTTP routes on a bound listener and drain connections on shutdown.
+/// Serve routes using the configured listener TLS policy and drain connections on shutdown.
 ///
 /// Publish the shared Kubernetes probe marker `/tmp/http-ready` while accepting
 /// requests. The listener owns this path in its container. File I/O is best effort.
@@ -51,7 +52,15 @@ pub async fn serve<F>(
     F: Filter + Clone + Send + Sync + 'static,
     F::Extract: Reply,
 {
+    let tls = server_conf::SV_CONF.listen.load_tls_pem()
+        .map_err(anyhow::Error::from)
+        .and_then(|pem| pem.map(tls::acceptor).transpose())
+        .expect("invalid Warp listener TLS configuration");
     let ready = ReadyFile::publish(std::path::Path::new(READY_PATH));
+    if let Some(tls) = tls {
+        tls::serve(routes, listener, tls, ready.until_shutdown(shutdown)).await;
+        return;
+    }
     warp::serve(routes)
         .incoming(listener)
         .graceful(ready.until_shutdown(shutdown))

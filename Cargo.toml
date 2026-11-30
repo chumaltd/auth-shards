@@ -1,6 +1,6 @@
 [package]
 name = "auth-shards"
-version = "0.6.0"
+version = "0.6.1"
 authors = ["Chuma Takahiro <co.chuma@gmail.com>"]
 edition = "2024"
 
@@ -8,7 +8,7 @@ edition = "2024"
 default = []
 compat-rails = [ "bcrypt" ]
 google-openid = [ "openidconnect" ]
-warp = [ "dep:warp", "dep:percent-encoding", "tokio/net" ]
+warp = [ "dep:warp", "dep:percent-encoding", "dep:hyper-util", "dep:tokio-rustls", "tokio/net", "tokio/time", "tokio/macros" ]
 
 [dependencies]
 addr-spec = "0.11"
@@ -29,6 +29,8 @@ serde_json = "1.0"
 server-conf = { git = "https://github.com/chumaltd/server-util.git" }
 sha2 = "0.11"
 hex = "0.4"
+hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "service", "tokio"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"], optional = true }
 hickory-resolver = "0.26.0"
 subtle = "2.6"
 thiserror = "2"
