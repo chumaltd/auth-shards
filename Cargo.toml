@@ -10,6 +10,9 @@ compat-rails = [ "bcrypt" ]
 google-openid = [ "openidconnect" ]
 warp = [ "dep:warp", "dep:percent-encoding", "dep:hyper-util", "dep:tokio-rustls", "tokio/net", "tokio/time", "tokio/macros" ]
 
+[lints.rust]
+unsafe_code = "forbid"
+
 [dependencies]
 addr-spec = "0.11"
 anyhow = "1.0"
