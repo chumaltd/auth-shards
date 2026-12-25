@@ -6,11 +6,15 @@ use hyper_util::{
     service::TowerToHyperService,
 };
 use tokio::net::TcpListener;
-use tokio_rustls::{TlsAcceptor, rustls::{
-    RootCertStore, ServerConfig, crypto::aws_lc_rs,
-    pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
-    server::WebPkiClientVerifier,
-}};
+use tokio_rustls::{
+    TlsAcceptor,
+    rustls::{
+        RootCertStore, ServerConfig,
+        crypto::aws_lc_rs,
+        pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
+        server::WebPkiClientVerifier,
+    },
+};
 use warp::{Filter, Reply};
 
 pub(super) fn acceptor(pem: server_conf::ListenTlsPem) -> anyhow::Result<TlsAcceptor> {
@@ -23,8 +27,8 @@ pub(super) fn acceptor(pem: server_conf::ListenTlsPem) -> anyhow::Result<TlsAcce
             for cert in CertificateDer::pem_slice_iter(&ca) {
                 roots.add(cert?)?;
             }
-            let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
-                .build()?;
+            let verifier =
+                WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider).build()?;
             builder.with_client_cert_verifier(verifier)
         }
         None => builder.with_no_client_auth(),
@@ -68,10 +72,13 @@ pub(super) async fn serve<F>(
             let stream = match tokio::time::timeout(Duration::from_secs(10), handshake).await {
                 Ok(Ok(stream)) => stream,
                 Ok(Err(error)) => {
-                    log::debug!("TLS handshake from {peer} failed: {error}");
+                    log::warn!("TLS handshake from {peer} failed: {error}");
                     return;
                 }
-                Err(_) => return,
+                Err(_) => {
+                    log::warn!("TLS handshake from {peer} timed out");
+                    return;
+                }
             };
             let builder = Builder::new(TokioExecutor::new());
             let conn = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
