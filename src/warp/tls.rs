@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use hyper_util::{
     rt::{TokioExecutor, TokioIo},
@@ -6,38 +6,14 @@ use hyper_util::{
     service::TowerToHyperService,
 };
 use tokio::net::TcpListener;
-use tokio_rustls::{
-    TlsAcceptor,
-    rustls::{
-        RootCertStore, ServerConfig,
-        crypto::aws_lc_rs,
-        pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
-        server::WebPkiClientVerifier,
-    },
-};
+use tokio_rustls::TlsAcceptor;
 use warp::{Filter, Reply};
 
 pub(super) fn acceptor(pem: server_conf::ListenTlsPem) -> anyhow::Result<TlsAcceptor> {
-    let provider = Arc::new(aws_lc_rs::default_provider());
-    let builder = ServerConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()?;
-    let builder = match pem.client_ca {
-        Some(ca) => {
-            let mut roots = RootCertStore::empty();
-            for cert in CertificateDer::pem_slice_iter(&ca) {
-                roots.add(cert?)?;
-            }
-            let verifier =
-                WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider).build()?;
-            builder.with_client_cert_verifier(verifier)
-        }
-        None => builder.with_no_client_auth(),
-    };
-    let certs = CertificateDer::pem_slice_iter(&pem.cert).collect::<Result<_, _>>()?;
-    let key = PrivateKeyDer::from_pem_slice(&pem.key)?;
-    let mut config = builder.with_single_cert(certs, key)?;
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    Ok(TlsAcceptor::from(Arc::new(config)))
+    Ok(tls_setup::server_acceptor(
+        pem,
+        vec![b"h2".to_vec(), b"http/1.1".to_vec()],
+    )?)
 }
 
 pub(super) async fn serve<F>(
